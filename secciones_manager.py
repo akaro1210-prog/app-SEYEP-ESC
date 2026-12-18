@@ -1,5 +1,28 @@
+import os
+import re
 import streamlit as st
 from project_manager import obtener_val, obtener_ver
+
+
+def _limpiar_label(texto: str) -> str:
+    """Convierte un identificador en una etiqueta ASCII segura para \\label y nombres de archivo."""
+    limpio = re.sub(r"[^a-zA-Z0-9_]+", "_", str(texto or "")).strip("_")
+    return limpio or "custom"
+
+
+def _guardar_imagen_png(uploaded_file, nombre_destino: str) -> bool:
+    """Guarda cualquier imagen subida convirtiéndola de forma segura a PNG para pdfLaTeX."""
+    if uploaded_file is None:
+        return False
+    try:
+        from PIL import Image
+        img = Image.open(uploaded_file)
+        img = img.convert("RGBA") if img.mode in ("RGBA", "P") else img.convert("RGB")
+        img.save(nombre_destino, "PNG")
+    except Exception:
+        with open(nombre_destino, "wb") as f_img:
+            f_img.write(uploaded_file.getbuffer())
+    return True
 
 # Diccionario maestro de las 10 secciones estándar del informe ESC
 SECCIONES_ESTANDAR = {
@@ -247,7 +270,11 @@ def render_boton_agregar_seccion(sec_padre: str, titulo_padre: str):
             key=f"btn_add_sec_{sec_padre}_{ver}",
             use_container_width=True
         ):
-            nuevo_id = f"custom_{sec_padre}_{len(st.session_state['secciones_personalizadas']) + 1}"
+            ids_existentes = {s.get("id") for s in st.session_state["secciones_personalizadas"]}
+            num_sig = 1
+            while f"custom_{sec_padre}_{num_sig}" in ids_existentes:
+                num_sig += 1
+            nuevo_id = f"custom_{sec_padre}_{num_sig}"
             st.session_state["secciones_personalizadas"].append({
                 "id": nuevo_id,
                 "padre": sec_padre,
@@ -255,14 +282,16 @@ def render_boton_agregar_seccion(sec_padre: str, titulo_padre: str):
                 "nivel": "Subsección (\\subsection)",
                 "contenido": "Redacta aquí el contenido técnico o explicativo de esta sección adicional...",
                 "incluir_tabla": False,
+                "tabla_caption": "Tabla adicional de parámetros",
                 "tabla_texto": "",
                 "incluir_figura": False,
                 "figura_nombre": "",
-                "figura_caption": ""
+                "figura_caption": "",
+                "imagenes": []
             })
             st.rerun()
     with col_info:
-        st.caption("Permite expandir el documento con secciones personalizadas (subsecciones, tablas o imágenes propias).")
+        st.caption("Permite expandir el documento con secciones personalizadas (subsecciones, tablas o múltiples imágenes como Figuras o Tablas).")
 
     # Renderizar las secciones personalizadas existentes para este padre
     personalizadas = [
@@ -276,6 +305,21 @@ def render_boton_agregar_seccion(sec_padre: str, titulo_padre: str):
         
         for idx_local, sec_cust in enumerate(personalizadas):
             id_cust = sec_cust.get("id", f"{sec_padre}_{idx_local}")
+            id_cust_limpio = _limpiar_label(id_cust)
+
+            # Migración automática desde formato anterior de una sola imagen
+            if "imagenes" not in sec_cust or not isinstance(sec_cust.get("imagenes"), list):
+                lista_migrada = []
+                if sec_cust.get("incluir_figura") and sec_cust.get("figura_nombre"):
+                    lista_migrada.append({
+                        "id": "img_1",
+                        "tipo": "Figura",
+                        "titulo": sec_cust.get("figura_caption", "Gráfica complementaria") or "Gráfica complementaria",
+                        "archivo": sec_cust.get("figura_nombre", ""),
+                        "label": f"fig:{id_cust_limpio}_img_1",
+                    })
+                sec_cust["imagenes"] = lista_migrada
+
             with st.container(border=True):
                 c_top1, c_top2 = st.columns([3, 1])
                 with c_top1:
@@ -310,33 +354,145 @@ def render_boton_agregar_seccion(sec_padre: str, titulo_padre: str):
                     sec_cust["nivel"] = nuevo_nivel
                 
                 nuevo_contenido = st.text_area(
-                    "Contenido / Párrafos de la sección (soporta comandos LaTeX y texto enriquecido):",
+                    "Contenido / Párrafos de la sección (soporta comandos LaTeX como \\cref{fig:...} o \\cref{tab:...}):",
                     value=sec_cust.get("contenido", ""),
                     height=100,
                     key=f"cust_cnt_{id_cust}_{ver}"
                 )
                 sec_cust["contenido"] = nuevo_contenido
-                
-                with st.expander("➕ Adjuntar Tabla o Figura opcional a esta sección"):
-                    c_tab, c_img = st.columns(2)
-                    with c_tab:
-                        inc_tab = st.checkbox("Incluir Tabla de Datos", value=sec_cust.get("incluir_tabla", False), key=f"cust_inctab_{id_cust}_{ver}")
-                        sec_cust["incluir_tabla"] = inc_tab
-                        if inc_tab:
-                            sec_cust["tabla_caption"] = st.text_input("Título de la tabla (Caption):", value=sec_cust.get("tabla_caption", "Tabla adicional de parámetros"), key=f"cust_tabcap_{id_cust}_{ver}")
-                            sec_cust["tabla_texto"] = st.text_area("Filas LaTeX o valores separados por comas (CSV):", value=sec_cust.get("tabla_texto", "Parámetro & Valor \\\\ \\hline"), key=f"cust_tabtxt_{id_cust}_{ver}")
-                    with c_img:
-                        inc_img = st.checkbox("Subir Figura / Gráfica", value=sec_cust.get("incluir_figura", False), key=f"cust_incimg_{id_cust}_{ver}")
-                        sec_cust["incluir_figura"] = inc_img
-                        if inc_img:
-                            sec_cust["figura_caption"] = st.text_input("Pie de figura (Caption):", value=sec_cust.get("figura_caption", "Gráfica complementaria"), key=f"cust_imgcap_{id_cust}_{ver}")
-                            up_cust_img = st.file_uploader(f"Subir imagen para '{nuevo_titulo}':", type=["png", "jpg", "jpeg"], key=f"cust_file_{id_cust}_{ver}")
-                            if up_cust_img is not None:
-                                nom_img = f"custom_img_{id_cust}.png"
-                                with open(nom_img, "wb") as f_img:
-                                    f_img.write(up_cust_img.getbuffer())
-                                sec_cust["figura_nombre"] = nom_img
-                                st.success(f"✅ Imagen guardada como {nom_img}")
+
+                tiene_adjuntos = bool(sec_cust.get("imagenes")) or bool(sec_cust.get("incluir_tabla"))
+                with st.expander(
+                    f"➕ Adjuntar Imágenes (Figuras / Tablas) o Tabla de Datos ({len(sec_cust['imagenes'])} imagen(es))",
+                    expanded=tiene_adjuntos
+                ):
+                    # --- BLOQUE DE IMÁGENES MÚLTIPLES (FIGURA O TABLA) ---
+                    st.markdown("##### 🖼️ Imágenes de la sección (autoajustables y registradas en el índice)")
+                    st.caption(
+                        "Cada imagen se autoajusta al tamaño de la página sin distorsionarse, usa el mismo formato "
+                        "de título del documento (**FIGURA X.** o **TABLA X.**) y se registra automáticamente en el "
+                        "**Índice de Figuras** o en el **Índice de Tablas**, según elijas."
+                    )
+
+                    if st.button(
+                        "➕ Agregar Imagen (Figura o Tabla)",
+                        key=f"btn_add_img_{id_cust}_{ver}",
+                        type="secondary"
+                    ):
+                        ids_img = {im.get("id") for im in sec_cust["imagenes"]}
+                        n_img = 1
+                        while f"img_{n_img}" in ids_img:
+                            n_img += 1
+                        img_id_new = f"img_{n_img}"
+                        sec_cust["imagenes"].append({
+                            "id": img_id_new,
+                            "tipo": "Figura",
+                            "titulo": f"Imagen {n_img} - {nuevo_titulo}",
+                            "archivo": "",
+                            "label": f"fig:{id_cust_limpio}_{img_id_new}",
+                        })
+                        st.rerun()
+
+                    imgs_a_eliminar = []
+                    for idx_img, img_item in enumerate(sec_cust["imagenes"]):
+                        img_id = img_item.get("id", f"img_{idx_img + 1}")
+                        img_id_limpio = _limpiar_label(img_id)
+                        arch_actual = str(img_item.get("archivo", "")).strip()
+                        estado_img = "✅ En carpeta" if (arch_actual and os.path.exists(arch_actual)) else "⚠️ Pendiente"
+
+                        with st.container(border=True):
+                            ci_h1, ci_h2 = st.columns([3.5, 1])
+                            with ci_h1:
+                                st.markdown(f"**Imagen #{idx_img + 1}** ({estado_img})")
+                            with ci_h2:
+                                if st.button("🗑️ Quitar", key=f"del_img_{id_cust}_{img_id}_{ver}", type="secondary"):
+                                    imgs_a_eliminar.append(img_item)
+
+                            opciones_tipo = [
+                                "Figura (Índice de Figuras)",
+                                "Tabla (Índice de Tablas)",
+                            ]
+                            tipo_guardado = str(img_item.get("tipo", "Figura"))
+                            idx_tipo = 1 if "tabla" in tipo_guardado.lower() else 0
+                            tipo_sel = st.radio(
+                                "Registrar en el informe como:",
+                                options=opciones_tipo,
+                                index=idx_tipo,
+                                horizontal=True,
+                                key=f"cust_img_tipo_{id_cust}_{img_id}_{ver}",
+                                help="Elige 'Figura' para registrarla en el Índice de Figuras (título FIGURA X. abajo) o 'Tabla' para el Índice de Tablas (título TABLA X. arriba)."
+                            )
+                            es_tabla_img = tipo_sel.startswith("Tabla")
+                            img_item["tipo"] = "Tabla" if es_tabla_img else "Figura"
+                            pref_lbl = "tab" if es_tabla_img else "fig"
+                            lbl_img = f"{pref_lbl}:{id_cust_limpio}_{img_id_limpio}"
+                            img_item["label"] = lbl_img
+
+                            etiqueta_cap = "Título de la Tabla (TABLA X.):" if es_tabla_img else "Título de la Figura (FIGURA X.):"
+                            tit_img = st.text_input(
+                                etiqueta_cap,
+                                value=img_item.get("titulo", "Tabla complementaria" if es_tabla_img else "Figura complementaria"),
+                                key=f"cust_img_tit_{id_cust}_{img_id}_{ver}"
+                            )
+                            img_item["titulo"] = tit_img
+                            st.caption(
+                                f"🔗 Se registrará en el **{'Índice de Tablas' if es_tabla_img else 'Índice de Figuras'}** "
+                                f"con el formato del documento. Referencia cruzada para tu texto: `\\cref{{{lbl_img}}}`"
+                            )
+
+                            up_img = st.file_uploader(
+                                f"Subir archivo de imagen #{idx_img + 1} (PNG, JPG, JPEG):",
+                                type=["png", "jpg", "jpeg"],
+                                key=f"cust_img_file_{id_cust}_{img_id}_{ver}"
+                            )
+                            if up_img is not None:
+                                nom_img = f"custom_img_{id_cust_limpio}_{img_id_limpio}.png"
+                                if _guardar_imagen_png(up_img, nom_img):
+                                    img_item["archivo"] = nom_img
+                                    st.success(f"✅ Imagen guardada como `{nom_img}`.")
+
+                            if img_item.get("archivo") and os.path.exists(img_item["archivo"]):
+                                st.image(img_item["archivo"], caption=img_item.get("titulo", ""), width=340)
+
+                    if imgs_a_eliminar:
+                        for im_del in imgs_a_eliminar:
+                            if im_del in sec_cust["imagenes"]:
+                                sec_cust["imagenes"].remove(im_del)
+                        st.rerun()
+
+                    # Sincronizar campos legacy para compatibilidad
+                    if sec_cust["imagenes"]:
+                        sec_cust["incluir_figura"] = True
+                        sec_cust["figura_nombre"] = sec_cust["imagenes"][0].get("archivo", "")
+                        sec_cust["figura_caption"] = sec_cust["imagenes"][0].get("titulo", "")
+                    else:
+                        sec_cust["incluir_figura"] = False
+                        sec_cust["figura_nombre"] = ""
+                        sec_cust["figura_caption"] = ""
+
+                    st.markdown("---")
+                    # --- BLOQUE DE TABLA DE DATOS (CSV / LATEX) ---
+                    st.markdown("##### 📊 Tabla de Datos Editable (opcional — texto CSV o filas LaTeX)")
+                    inc_tab = st.checkbox(
+                        "Incluir Tabla de Datos (se registra en el Índice de Tablas)",
+                        value=sec_cust.get("incluir_tabla", False),
+                        key=f"cust_inctab_{id_cust}_{ver}"
+                    )
+                    sec_cust["incluir_tabla"] = inc_tab
+                    if inc_tab:
+                        lbl_tab_datos = f"tab:{id_cust_limpio}_datos"
+                        sec_cust["tabla_label"] = lbl_tab_datos
+                        sec_cust["tabla_caption"] = st.text_input(
+                            "Título de la tabla (TABLA X.):",
+                            value=sec_cust.get("tabla_caption", "Tabla adicional de parámetros"),
+                            key=f"cust_tabcap_{id_cust}_{ver}"
+                        )
+                        st.caption(f"🔗 Referencia cruzada para tu texto: `\\cref{{{lbl_tab_datos}}}`")
+                        sec_cust["tabla_texto"] = st.text_area(
+                            "Filas LaTeX o valores separados por comas (CSV; la primera fila será el encabezado azul):",
+                            value=sec_cust.get("tabla_texto", "Parámetro, Valor\nEjemplo 1, 100"),
+                            key=f"cust_tabtxt_{id_cust}_{ver}"
+                        )
                 
         if indices_a_eliminar:
             for item in indices_a_eliminar:

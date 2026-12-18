@@ -79,6 +79,28 @@ def incluir_imagen_segura(nombre_archivo, opciones="width=0.8\\textwidth"):
         f"\\texttt{{{nombre_limpio}}}\\vspace{{0.5cm}}}}}}"
     )
 
+
+def incluir_imagen_autoajustable(nombre_archivo, max_width=r"\textwidth", max_height=r"0.62\textheight"):
+    """
+    Inserta una imagen con \\adjustbox{max width=..., max height=...} para que:
+    - Si supera el ancho o alto útil de la página, se escale proporcionalmente sin desbordar.
+    - Si es más pequeña que el área disponible, conserve su tamaño natural sin distorsionarse.
+    Si el archivo no existe en disco, inserta un marcador seguro para que pdflatex no falle.
+    """
+    ruta_resuelta = resolver_ruta_imagen(nombre_archivo)
+    if ruta_resuelta:
+        return (
+            f"\\adjustbox{{max width={max_width}, max height={max_height}}}{{"
+            f"\\includegraphics{{{ruta_resuelta}}}"
+            f"}}"
+        )
+    nombre_limpio = escapar_latex(os.path.basename(str(nombre_archivo).strip()))
+    return (
+        f"\\fbox{{\\parbox{{0.85\\textwidth}}{{\\centering\\vspace{{0.5cm}}"
+        f"\\small\\textbf{{[Imagen pendiente por cargar en el directorio:]}}\\\\[0.15cm]"
+        f"\\texttt{{{nombre_limpio}}}\\vspace{{0.5cm}}}}}}"
+    )
+
 def incluir_csv_seguro(opciones, caption, label, nombre_csv):
     """
     Si el archivo CSV existe en disco, ejecuta la macro \\CSVTablaAuto.
@@ -647,47 +669,67 @@ def generar_latex_secciones_personalizadas(sec_padre, params, es_autogen):
             secciones_pers = []
     
     bloques = []
-    for s in secciones_pers:
-        if s.get("padre") == sec_padre:
-            tit = s.get("titulo", "Sección Personalizada").strip()
-            tit_escapado = escapar_latex(tit)
-            nivel_str = s.get("nivel", "\subsection")
-            if "\subsubsection" in nivel_str:
-                cmd_nivel = f"\subsubsection{{{tit_escapado}}}"
-            elif "\section" in nivel_str:
-                cmd_nivel = f"\clearpage\section{{{tit_escapado}}}"
-            else:
-                cmd_nivel = f"\subsection{{{tit_escapado}}}"
-            
-            raw_contenido = s.get("contenido", "")
-            contenido_adaptado = adaptar_texto_regimen(raw_contenido, es_autogen)
-            
-            bloque_s = rf"""
+    for idx_sec, s in enumerate(secciones_pers):
+        if s.get("padre") != sec_padre:
+            continue
+
+        id_sec_raw = str(s.get("id", f"{sec_padre}_{idx_sec + 1}"))
+        id_sec_limpio = re.sub(r"[^a-zA-Z0-9_]+", "_", id_sec_raw).strip("_") or f"sec_{idx_sec + 1}"
+
+        tit = str(s.get("titulo", "Sección Personalizada")).strip()
+        tit_escapado = escapar_latex(tit)
+        nivel_str = str(s.get("nivel", r"\subsection"))
+        if r"\subsubsection" in nivel_str:
+            cmd_nivel = rf"\subsubsection{{\textit{{{tit_escapado}}}}}"
+        elif r"\section" in nivel_str:
+            cmd_nivel = rf"\clearpage\section{{{tit_escapado}}}"
+        else:
+            cmd_nivel = rf"\subsection{{\textit{{{tit_escapado}}}}}"
+        
+        raw_contenido = str(s.get("contenido", "")).strip()
+        contenido_adaptado = adaptar_texto_regimen(raw_contenido, es_autogen)
+        
+        bloque_s = rf"""
 
 {cmd_nivel}
 {contenido_adaptado}
 """
-            
-            # Tabla adicional si fue activada
-            if s.get("incluir_tabla"):
-                cap_tab = escapar_latex(s.get("tabla_caption", "Tabla de Parámetros Adicionales"))
-                tab_txt = s.get("tabla_texto", "").strip()
+        
+        # Tabla de datos editable (CSV / LaTeX) si fue activada
+        if s.get("incluir_tabla"):
+            cap_tab = escapar_latex(s.get("tabla_caption", "Tabla adicional de parámetros"))
+            lbl_tab = str(s.get("tabla_label", f"tab:{id_sec_limpio}_datos")).strip()
+            lbl_tab = re.sub(r"[^a-zA-Z0-9_:\-]+", "_", lbl_tab) or f"tab:{id_sec_limpio}_datos"
+            tab_txt = str(s.get("tabla_texto", "")).strip()
+
+            if tab_txt:
                 if "&" not in tab_txt and "," in tab_txt:
-                    filas = []
-                    for linea in tab_txt.splitlines():
-                        if linea.strip():
-                            filas.append(" & ".join([escapar_latex(c.strip()) for c in linea.split(",")]) + r" \ \hline")
-                    cuerpo_tab = "\\n".join(filas)
-                    num_cols = max([len(linea.split(",")) for linea in tab_txt.splitlines() if linea.strip()] or [2])
+                    lineas_validas = [ln for ln in tab_txt.splitlines() if ln.strip()]
+                    num_cols = max([len(ln.split(",")) for ln in lineas_validas] or [2])
                     spec_cols = "|" + "c|" * num_cols
+                    filas = []
+                    for i_ln, linea in enumerate(lineas_validas):
+                        celdas = [escapar_latex(c.strip()) for c in linea.split(",")]
+                        while len(celdas) < num_cols:
+                            celdas.append("")
+                        if i_ln == 0:
+                            celdas_hdr = [rf"\textbf{{\textcolor{{white}}{{{c}}}}}" for c in celdas]
+                            filas.append(r"\rowcolor{azulSeyep} " + " & ".join(celdas_hdr) + r" \\ \hline")
+                        else:
+                            filas.append(" & ".join(celdas) + r" \\ \hline")
+                    cuerpo_tab = "\n            ".join(filas)
                 else:
-                    cuerpo_tab = tab_txt
-                    spec_cols = "|c|c|"
-                
-                bloque_s += f"""
+                    lineas_raw = [ln.strip() for ln in tab_txt.splitlines() if ln.strip()]
+                    num_cols = max([ln.count("&") + 1 for ln in lineas_raw] or [2])
+                    spec_cols = "|" + "c|" * num_cols
+                    cuerpo_tab = "\n            ".join(lineas_raw)
+
+                bloque_s += rf"""
 \begin{{table}}[H]
     \centering
     \caption{{{cap_tab}}}
+    \label{{{lbl_tab}}}
+    \vspace{{0.15cm}}
     \begingroup
     \adjustbox{{max width=\textwidth}}{{%
         \renewcommand{{\arraystretch}}{{1.3}}
@@ -699,20 +741,63 @@ def generar_latex_secciones_personalizadas(sec_padre, params, es_autogen):
     \endgroup
 \end{{table}}
 """
-            # Figura adicional si fue cargada
+
+        # Imágenes adicionales (soporte múltiple: Figura en Índice de Figuras o Tabla en Índice de Tablas)
+        lista_imagenes = s.get("imagenes", None)
+        if not isinstance(lista_imagenes, list) or len(lista_imagenes) == 0:
+            lista_imagenes = []
             if s.get("incluir_figura") and s.get("figura_nombre"):
-                nom_fig = s.get("figura_nombre")
-                cap_fig = escapar_latex(s.get("figura_caption", "Figura Adicional"))
-                bloque_s += f"""
+                lista_imagenes.append({
+                    "id": "img_1",
+                    "tipo": "Figura",
+                    "titulo": s.get("figura_caption", "Figura complementaria") or "Figura complementaria",
+                    "archivo": s.get("figura_nombre", ""),
+                    "label": f"fig:{id_sec_limpio}_img_1",
+                })
+
+        for idx_img, img_item in enumerate(lista_imagenes):
+            nom_arch = str(img_item.get("archivo", "")).strip()
+            if not nom_arch:
+                continue
+
+            es_tabla_img = ("tabla" in str(img_item.get("tipo", "Figura")).lower())
+            titulo_default = "Tabla complementaria" if es_tabla_img else "Figura complementaria"
+            cap_img = escapar_latex(str(img_item.get("titulo", "")).strip() or titulo_default)
+
+            lbl_default = f"{'tab' if es_tabla_img else 'fig'}:{id_sec_limpio}_img_{idx_img + 1}"
+            lbl_img = str(img_item.get("label", lbl_default)).strip()
+            lbl_img = re.sub(r"[^a-zA-Z0-9_:\-]+", "_", lbl_img) or lbl_default
+
+            cmd_img = incluir_imagen_autoajustable(
+                nom_arch,
+                max_width=r"\textwidth",
+                max_height=r"0.62\textheight"
+            )
+
+            if es_tabla_img:
+                # Formato de Tabla del documento: título TABLA X. en negrita centrado ARRIBA de la imagen y registro en \listoftables
+                bloque_s += rf"""
+\begin{{table}}[H]
+    \centering
+    \caption{{{cap_img}}}
+    \label{{{lbl_img}}}
+    \vspace{{0.15cm}}
+    {cmd_img}
+\end{{table}}
+"""
+            else:
+                # Formato de Figura del documento: imagen ARRIBA y título FIGURA X. en negrita centrado ABAJO y registro en \listoffigures
+                bloque_s += rf"""
 \begin{{figure}}[H]
     \centering
-    \adjustbox{{max width=\textwidth, max height=0.45\textheight}}{{%
-        \includegraphics[keepaspectratio]{{{nom_fig}}}
-    }}
-    \caption{{{cap_fig}}}
+    {cmd_img}
+    \vspace{{0.15cm}}
+    \caption{{{cap_img}}}
+    \label{{{lbl_img}}}
 \end{{figure}}
 """
-            bloques.append(bloque_s)
+
+        bloques.append(bloque_s)
     return "\n\n".join(bloques)
 
 
@@ -832,7 +917,11 @@ def generar_codigo_latex(params=None):
     tipo_proteccion = escapar_latex(buscar_param(params, ["tipoproteccion", "tipo_proteccion"], "Reconectador"))
     reco_cabecera = escapar_latex(buscar_param(params, ["recocabecera", "reco_cabecera"], "Nueva Monteria 2"))
 
-    palabras_num = ["uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez"]
+    palabras_num = [
+        "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez",
+        "once", "doce", "trece", "catorce", "quince", "dieciseis", "diecisiete", "dieciocho", "diecinueve", "veinte",
+        "veintiuno", "veintidos", "veintitres", "veinticuatro", "veinticinco", "veintiseis", "veintisiete", "veintiocho", "veintinueve", "treinta"
+    ]
 
     # Inversores configurados en Variables / Sección 2-3
     inv_items = params.get("inv_items", None)
@@ -847,11 +936,11 @@ def generar_codigo_latex(params=None):
             k_ref = f"refInversor{pal_chk}"
             k_mod = f"Inversor{pal_chk}"
             k_cant = f"cantidadInversor{pal_chk}"
-            if k_ref in params or k_mod in params or f"refInversor{idx_chk+1}" in params:
+            if k_ref in params or k_mod in params:
                 inv_items.append({
-                    "ref": params.get(k_ref, params.get(f"refInversor{idx_chk+1}", f"Inversor {idx_chk+1}")),
-                    "modelo": params.get(k_mod, params.get(f"Inversor{idx_chk+1}", f"Modelo {idx_chk+1}")),
-                    "cantidad": params.get(k_cant, params.get(f"cantidadInversor{idx_chk+1}", "1 Und."))
+                    "ref": params.get(k_ref, f"Inversor {pal_chk}"),
+                    "modelo": params.get(k_mod, f"Modelo {pal_chk}"),
+                    "cantidad": params.get(k_cant, "1 Und.")
                 })
 
     ref_inv_1 = escapar_latex(inv_items[0].get("ref", "Inversor 150 kW On-Grid."))
@@ -862,7 +951,7 @@ def generar_codigo_latex(params=None):
     items_mod_list = []
     items_cant_list = []
     for idx_i, inv in enumerate(inv_items):
-        pal = palabras_num[idx_i] if idx_i < len(palabras_num) else f"_{idx_i+1}"
+        pal = palabras_num[idx_i] if idx_i < len(palabras_num) else f"extra{idx_i+1}"
         items_ref_list.append(rf"	\item \refInversor{pal}")
         items_mod_list.append(rf"	\item \Inversor{pal}")
         items_cant_list.append(rf"	\item \cantidadInversor{pal}")
@@ -882,7 +971,7 @@ def generar_codigo_latex(params=None):
     for idx, inv in enumerate(inv_items):
         modelo_raw = str(inv.get("modelo", "")).strip()
         modelo_esc = escapar_latex(modelo_raw)
-        pal_fig = palabras_num[idx] if idx < len(palabras_num) else f"_{idx+1}"
+        pal_fig = palabras_num[idx] if idx < len(palabras_num) else f"extra{idx+1}"
         lbl = f"fig:fichainversor{pal_fig}"
         img_cmd = incluir_imagen_segura(f"Ficha {modelo_raw}.png", "max height=0.68\\textheight, max width=\\textwidth, keepaspectratio")
         bloques_fig_inv.append(f"""
@@ -897,17 +986,13 @@ def generar_codigo_latex(params=None):
 
     comandos_inversores_def = []
     for idx_i, inv in enumerate(inv_items):
-        pal = palabras_num[idx_i] if idx_i < len(palabras_num) else f"_{idx_i+1}"
+        pal = palabras_num[idx_i] if idx_i < len(palabras_num) else f"extra{idx_i+1}"
         r_esc = escapar_latex(inv.get("ref", ""))
         m_esc = escapar_latex(inv.get("modelo", ""))
         c_esc = escapar_latex(inv.get("cantidad", ""))
         comandos_inversores_def.append(f"\\providecommand{{\\refInversor{pal}}}{{{r_esc}}}")
         comandos_inversores_def.append(f"\\providecommand{{\\Inversor{pal}}}{{{m_esc}}}")
         comandos_inversores_def.append(f"\\providecommand{{\\cantidadInversor{pal}}}{{{c_esc}}}")
-        if idx_i > 0:
-            comandos_inversores_def.append(f"\\providecommand{{\\refInversor{idx_i+1}}}{{{r_esc}}}")
-            comandos_inversores_def.append(f"\\providecommand{{\\Inversor{idx_i+1}}}{{{m_esc}}}")
-            comandos_inversores_def.append(f"\\providecommand{{\\cantidadInversor{idx_i+1}}}{{{c_esc}}}")
     txt_comandos_inversores = "\n".join(comandos_inversores_def)
 
     if len(inv_items) <= 1:
@@ -1311,6 +1396,9 @@ En la \cref{{tab:cargabilidadMax,tab:PUMax_conting}} se presenta los valores max
 
     # 7. Datos Sección 8 (Protecciones)
     ac_fases = params.get("ac_fases", r"$3~\phi$")
+    ac_potencia = escapar_latex(params.get("ac_potencia", params.get("capacidadMW", "900kW")))
+    if not ac_potencia.strip():
+        ac_potencia = r"\capacidadMW"
     ac_tension_kv = escapar_latex(params.get("ac_tension_kv", "0,48"))
     ac_corriente_max = escapar_latex(params.get("ac_corriente_max", "1081"))
     ac_factor_carga = escapar_latex(params.get("ac_factor_carga", "1,25"))
@@ -1616,7 +1704,7 @@ Para el cálculo de la protección general de los inversores, se tuvieron en cue
             \multicolumn{{2}}{{|c|}}{{\color{{white}}\textbf{{Sistema AC}}}} \\ \hline
             \multicolumn{{2}}{{|c|}}{{Protección arreglo de inversores AC}} \\ \hline
             Sistema AC & {ac_fases} \\ \hline
-            Potencia & \capacidadMW \\ \hline
+            Potencia & {ac_potencia} \\ \hline
             Tensión de Línea [kV] & {ac_tension_kv} \\ \hline
             Intensidad máxima [A] & {ac_corriente_max} \\ \hline
             Factor de carga continua & {ac_factor_carga} \\ \hline
