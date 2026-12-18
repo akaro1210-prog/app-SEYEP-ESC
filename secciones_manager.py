@@ -361,37 +361,48 @@ def render_boton_agregar_seccion(sec_padre: str, titulo_padre: str):
                 )
                 sec_cust["contenido"] = nuevo_contenido
 
-                tiene_adjuntos = bool(sec_cust.get("imagenes")) or bool(sec_cust.get("incluir_tabla"))
                 with st.expander(
-                    f"➕ Adjuntar Imágenes (Figuras / Tablas) o Tabla de Datos ({len(sec_cust['imagenes'])} imagen(es))",
-                    expanded=tiene_adjuntos
+                    f"🖼️ Imágenes (Figuras / Tablas) y Tabla de Datos ({len(sec_cust['imagenes'])} imagen(es))",
+                    expanded=True
                 ):
                     # --- BLOQUE DE IMÁGENES MÚLTIPLES (FIGURA O TABLA) ---
                     st.markdown("##### 🖼️ Imágenes de la sección (autoajustables y registradas en el índice)")
                     st.caption(
-                        "Cada imagen se autoajusta al tamaño de la página sin distorsionarse, usa el mismo formato "
-                        "de título del documento (**FIGURA X.** o **TABLA X.**) y se registra automáticamente en el "
-                        "**Índice de Figuras** o en el **Índice de Tablas**, según elijas."
+                        "Sube una o varias imágenes. Cada una se autoajusta al tamaño de la página sin distorsionarse, "
+                        "usa el mismo formato de título del documento (**FIGURA X.** o **TABLA X.**) y se registra "
+                        "automáticamente en el **Índice de Figuras** o en el **Índice de Tablas**, según elijas."
                     )
 
-                    if st.button(
-                        "➕ Agregar Imagen (Figura o Tabla)",
-                        key=f"btn_add_img_{id_cust}_{ver}",
-                        type="secondary"
-                    ):
+                    up_ver = int(sec_cust.get("up_ver", 0))
+                    up_multi = st.file_uploader(
+                        "📤 Subir una o varias imágenes (PNG, JPG, JPEG):",
+                        type=["png", "jpg", "jpeg"],
+                        accept_multiple_files=True,
+                        key=f"cust_multi_up_{id_cust}_{up_ver}_{ver}"
+                    )
+                    if up_multi:
                         ids_img = {im.get("id") for im in sec_cust["imagenes"]}
                         n_img = 1
-                        while f"img_{n_img}" in ids_img:
-                            n_img += 1
-                        img_id_new = f"img_{n_img}"
-                        sec_cust["imagenes"].append({
-                            "id": img_id_new,
-                            "tipo": "Figura",
-                            "titulo": f"Imagen {n_img} - {nuevo_titulo}",
-                            "archivo": "",
-                            "label": f"fig:{id_cust_limpio}_{img_id_new}",
-                        })
-                        st.rerun()
+                        agregadas = 0
+                        for arch_up in up_multi:
+                            while f"img_{n_img}" in ids_img:
+                                n_img += 1
+                            img_id_new = f"img_{n_img}"
+                            ids_img.add(img_id_new)
+                            nom_img = f"custom_img_{id_cust_limpio}_{img_id_new}.png"
+                            if _guardar_imagen_png(arch_up, nom_img):
+                                tit_base = os.path.splitext(getattr(arch_up, "name", f"Imagen {n_img}"))[0].replace("_", " ").strip()
+                                sec_cust["imagenes"].append({
+                                    "id": img_id_new,
+                                    "tipo": "Figura",
+                                    "titulo": tit_base or f"Imagen {n_img} - {nuevo_titulo}",
+                                    "archivo": nom_img,
+                                    "label": f"fig:{id_cust_limpio}_{img_id_new}",
+                                })
+                                agregadas += 1
+                        if agregadas > 0:
+                            sec_cust["up_ver"] = up_ver + 1
+                            st.rerun()
 
                     imgs_a_eliminar = []
                     for idx_img, img_item in enumerate(sec_cust["imagenes"]):
@@ -403,7 +414,7 @@ def render_boton_agregar_seccion(sec_padre: str, titulo_padre: str):
                         with st.container(border=True):
                             ci_h1, ci_h2 = st.columns([3.5, 1])
                             with ci_h1:
-                                st.markdown(f"**Imagen #{idx_img + 1}** ({estado_img})")
+                                st.markdown(f"**Imagen #{idx_img + 1}** (`{arch_actual or 'sin archivo'}` — {estado_img})")
                             with ci_h2:
                                 if st.button("🗑️ Quitar", key=f"del_img_{id_cust}_{img_id}_{ver}", type="secondary"):
                                     imgs_a_eliminar.append(img_item)
@@ -440,19 +451,19 @@ def render_boton_agregar_seccion(sec_padre: str, titulo_padre: str):
                                 f"con el formato del documento. Referencia cruzada para tu texto: `\\cref{{{lbl_img}}}`"
                             )
 
-                            up_img = st.file_uploader(
-                                f"Subir archivo de imagen #{idx_img + 1} (PNG, JPG, JPEG):",
-                                type=["png", "jpg", "jpeg"],
-                                key=f"cust_img_file_{id_cust}_{img_id}_{ver}"
-                            )
-                            if up_img is not None:
-                                nom_img = f"custom_img_{id_cust_limpio}_{img_id_limpio}.png"
-                                if _guardar_imagen_png(up_img, nom_img):
-                                    img_item["archivo"] = nom_img
-                                    st.success(f"✅ Imagen guardada como `{nom_img}`.")
-
                             if img_item.get("archivo") and os.path.exists(img_item["archivo"]):
                                 st.image(img_item["archivo"], caption=img_item.get("titulo", ""), width=340)
+                            else:
+                                up_reemp = st.file_uploader(
+                                    f"Cargar/Reemplazar imagen #{idx_img + 1}:",
+                                    type=["png", "jpg", "jpeg"],
+                                    key=f"cust_img_file_{id_cust}_{img_id}_{ver}"
+                                )
+                                if up_reemp is not None:
+                                    nom_img = f"custom_img_{id_cust_limpio}_{img_id_limpio}.png"
+                                    if _guardar_imagen_png(up_reemp, nom_img):
+                                        img_item["archivo"] = nom_img
+                                        st.rerun()
 
                     if imgs_a_eliminar:
                         for im_del in imgs_a_eliminar:

@@ -2435,6 +2435,15 @@ def compilar_estudio_latex(params=None):
         )
 
     try:
+        # Limpiar archivos auxiliares y PDF previo para garantizar índices (TOC/Tablas/Figuras) y PDF frescos
+        for ext_clean in (".pdf", ".aux", ".lof", ".lot", ".toc"):
+            arch_clean = "Estudio_Conexion" + ext_clean
+            if os.path.exists(arch_clean):
+                try:
+                    os.remove(arch_clean)
+                except Exception:
+                    pass
+
         cmd = [pdflatex_bin, "-interaction=nonstopmode", tex_filename]
         # Primera pasada
         subprocess.run(cmd, capture_output=True, text=True, timeout=90, shell=False)
